@@ -4,6 +4,9 @@ import { currentPortalSlug } from "../lib/portal";
 import { SONKHELA_TENANT_ID } from "../lib/tenantIds";
 import { applyTheme, THEMES } from "../lib/theme";
 
+// Shop Systems (separate app + database). Override with NEXT_PUBLIC_SHOP_SYSTEMS_URL in Vercel if the address changes.
+const SHOP_SYSTEMS_URL = process.env.NEXT_PUBLIC_SHOP_SYSTEMS_URL || "https://shops.sonkhela.com/admin";
+
 const ADMIN_STYLES = `
 ${AGR_STYLES}
 body{background:var(--bg);transition:background 0.3s,color 0.3s;}
@@ -440,6 +443,7 @@ export default function App() {
           ))}
         </nav>
         <div className="sidebar-footer">
+          {me?.isPlatformAdmin && <a className="logout-btn clients-link" href={SHOP_SYSTEMS_URL}>🛒 Shop Systems</a>}
           {me?.isPlatformAdmin && <a className="logout-btn clients-link" href="/admin/tenants">🏢 Client businesses</a>}
           <button className="dark-toggle" onClick={() => setDarkMode(d => !d)}>
             {darkMode ? "☀️ Light Mode" : "🌙 Dark Mode"}
@@ -460,6 +464,7 @@ export default function App() {
                 <span className="more-icon">{item.icon}</span>{item.label}
               </button>
             ))}
+            {me?.isPlatformAdmin && <a className="more-item" href={SHOP_SYSTEMS_URL}><span className="more-icon">🛒</span>Shop Systems</a>}
             {me?.isPlatformAdmin && <a className="more-item" href="/admin/tenants"><span className="more-icon">🏢</span>Client businesses</a>}
             <button className="more-item" onClick={() => setDarkMode(d => !d)}><span className="more-icon">{darkMode ? "☀️" : "🌙"}</span>{darkMode ? "Light Mode" : "Dark Mode"}</button>
             <button className="more-item" onClick={() => { setMoreOpen(false); handleLogout(); }}><span className="more-icon">🔒</span>Logout</button>
