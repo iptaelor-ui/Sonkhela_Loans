@@ -12,6 +12,8 @@ body{background:#e8f5ee;}
 .btn-dl:disabled{background:#a0c4b0;cursor:not-allowed;transform:none;box-shadow:none;}
 .dl-spinner{width:16px;height:16px;border:2px solid rgba(255,255,255,0.4);border-top-color:#fff;border-radius:50%;animation:spin 0.7s linear infinite;display:inline-block;}
 .dl-hint{font-size:0.78rem;color:#6b9e7e;}
+.btn-back{padding:0.7rem 1.1rem;border-radius:10px;border:1.5px solid #1a7a4a;background:#fff;color:#1a7a4a;font-family:inherit;font-size:0.92rem;font-weight:800;cursor:pointer;}
+.btn-back:hover{background:#e8f5ee;}
 .sig-section{margin-top:1.5rem;}
 .sig-lender-box{display:flex;flex-direction:column;align-items:flex-start;max-width:260px;}
 .sig-img{max-width:220px;max-height:80px;object-fit:contain;margin-bottom:4px;}
@@ -31,7 +33,7 @@ canvas{display:block;width:100%;cursor:crosshair;}
 .sig-signed-box{display:flex;flex-direction:column;align-items:flex-start;max-width:260px;}
 .sig-signed-img{max-width:220px;max-height:80px;object-fit:contain;margin-bottom:4px;border:1px solid #d4e8db;border-radius:6px;padding:4px;background:#fff;}
 .sig-toast{background:#0d1f14;color:#fff;padding:10px 18px;border-radius:8px;font-size:0.85rem;font-weight:700;margin-top:0.75rem;display:inline-block;border-left:3px solid #1a7a4a;}
-@media print{.dl-bar,.sig-pad-wrap{display:none!important;}}
+@media print{.btn-back,.dl-bar,.sig-pad-wrap{display:none!important;}}
 `;
 
 export default function AgreementPage() {
@@ -166,11 +168,20 @@ export default function AgreementPage() {
   const schedMap = { weekly:"Weekly", monthly:"Monthly", "lump-sum":"Lump Sum" };
   const instLabel = installmentInfo(loan).label;
 
+  const fromApp = router.query.from === "app";
+  const goBack = () => {
+    try { sessionStorage.setItem("refreshPage", "clients"); } catch {}
+    const sameSite = document.referrer && document.referrer.startsWith(window.location.origin);
+    if (sameSite && window.history.length > 1) window.history.back();
+    else window.location.href = "/";
+  };
+
   return (
     <><style dangerouslySetInnerHTML={{ __html: applyTheme(PAGE_STYLES, business?.theme) }}/>
     <div className="agr-page">
 
       <div className="dl-bar">
+        {fromApp && <button className="btn-back" onClick={goBack}>← Back to clients</button>}
         <button className="btn-dl" onClick={downloadPDF} disabled={downloading}>
           {downloading ? <><span className="dl-spinner"/> Generating PDF...</> : <>⬇️ Download PDF</>}
         </button>
