@@ -259,6 +259,8 @@ export default function App() {
   const [loginPassword, setLoginPassword] = useState("");
   const [loggingIn, setLoggingIn] = useState(false);
   const [activePage, setActivePage] = useState("dashboard");
+  // After the ⟳ refresh button, come back to the page you were on
+  useEffect(() => { try { const p = sessionStorage.getItem("refreshPage"); if (p) { sessionStorage.removeItem("refreshPage"); setActivePage(p); } } catch {} }, []);
   const [business, setBusiness] = useState(null);
   const [loans, setLoans] = useState([]);
   const [settled, setSettled] = useState([]);
@@ -497,7 +499,7 @@ export default function App() {
           <div style={{display:"flex",alignItems:"center",gap:"0.75rem"}}>
             <button className="btn btn-ghost btn-xs" onClick={() => setDarkMode(d=>!d)} style={{display:"none"}}>{darkMode?"☀️":"🌙"}</button>
             {me?.isPlatformAdmin && <a className="btn btn-outline btn-xs clients-top" href="/admin/tenants">🏢 Clients</a>}
-            <button className="refresh-btn" title="Refresh" aria-label="Refresh" onClick={e => { e.currentTarget.classList.add("spin"); window.location.reload(); }}>⟳</button>
+            <button className="refresh-btn" title="Refresh" aria-label="Refresh" onClick={e => { e.currentTarget.classList.add("spin"); try { sessionStorage.setItem("refreshPage", activePage); } catch {} window.location.reload(); }}>⟳</button>
             <div className="topbar-date">{new Date().toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"})}</div>
           </div>
         </div>
