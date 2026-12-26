@@ -239,6 +239,13 @@ textarea{resize:vertical;min-height:80px;}
 .toast.info{border-left-color:#2563eb;}
 
 /* ── Monthly Summary ── */
+.sum-totals{display:grid;grid-template-columns:repeat(4,1fr);gap:1rem;margin-bottom:1rem;}
+@media(max-width:900px){.sum-totals{grid-template-columns:1fr 1fr;}}
+.sum-bars{display:flex;align-items:flex-end;gap:6px;height:150px;}
+.sum-bar-col{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;min-width:0;}
+.sum-bar{width:100%;max-width:34px;background:#1a7a4a;border-radius:5px 5px 0 0;min-height:2px;}
+.sum-bar-val{font-size:0.62rem;color:var(--muted);margin-bottom:3px;white-space:nowrap;}
+.sum-bar-label{font-size:0.65rem;color:var(--muted);margin-top:5px;}
 .month-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:1rem;}
 .month-card{background:var(--white);border:1px solid var(--border);border-radius:12px;padding:1.25rem;border-left:4px solid #1a7a4a;}
 .month-name{font-family:'Lora',serif;font-size:1rem;font-weight:700;margin-bottom:0.75rem;color:var(--ink);}
@@ -1742,46 +1749,99 @@ function AgentsPage({ loans, setLoans, settled, setSettled, agents, setAgents, a
 
 function SummaryPage({ loans, settled, business }) {
   const rate = salaryRate(business);
-  const allLoans = [...loans, ...settled];
+  // One entry per loan: a settled loan sits in Clients and in Records, so match them by ID.
+  const byId = new Map();
+  loans.forEach(l => byId.set(l.id, { ...l }));
+  settled.forEach(x => {
+    const cur = byId.get(x.id);
+    if (cur) byId.set(x.id, { ...x, ...cur, settled_at: x.settled_at, agent_id: cur.agent_id ?? x.agent_id, agent_rate: cur.agent_rate ?? x.agent_rate });
+    else byId.set(x.id, { ...x });
+  });
+  const all = [...byId.values()];
 
-  const monthlyData = {};
-  allLoans.forEach(l => {
-    const date = new Date((l.processing_date || l.settled_at || "")+"T00:00:00");
-    if (isNaN(date)) return;
-    const key = `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}`;
-    if (!monthlyData[key]) monthlyData[key] = { issued:0, interest:0, salary:0, count:0, settled:0, settledInterest:0 };
-    monthlyData[key].issued += Number(l.amount||0);
-    monthlyData[key].interest += Number(l.amount||0)*Number(l.interest_rate||0)/100;
-    monthlyData[key].salary += (Number(l.amount||0)*Number(l.interest_rate||0)/100)*rate/100;
-    monthlyData[key].count += 1;
-    if (l.settled_at || l.status==="settled") {
-      monthlyData[key].settled += 1;
-      monthlyData[key].settledInterest += Number(l.interest||Number(l.amount||0)*Number(l.interest_rate||0)/100);
-    }
+  const monthKey = (l) => {
+    const d = l.processing_date || (l.settled_at ? String(l.settled_at).slice(0, 10) : "");
+    return /^\d{4}-\d{2}/.test(d) ? d.slice(0, 7) : null;
+  };
+  const blank = () => ({ count:0, issued:0, interestExp:0, settled:0, collected:0, outstanding:0, commission:0, active:0 });
+  const months = {};
+  all.forEach(l => {
+    const key = monthKey(l); if (!key) return;
+    const m = months[key] || (months[key] = blank());
+    const amount = Number(l.amount || 0);
+    const interest = l.interest != null && l.settled_at ? Number(l.interest) : amount * Number(l.interest_rate || 0) / 100;
+    const isSettled = l.status === "settled" || !!l.settled_at;
+    m.count += 1; m.issued += amount; m.interestExp += interest;
+    if (isSettled) {
+      m.settled += 1; m.collected += interest;
+      if (l.agent_id) m.commission += interest * Number(l.agent_rate || 0) / 100;
+    } else { m.active += 1; m.outstanding += interest; }
+  });
+  Object.values(months).forEach(m => {
+    m.salary = m.collected * rate / 100;
+    m.salaryExp = m.interestExp * rate / 100;
+    m.net = m.collected - m.commission - m.salary;
   });
 
-  const months = Object.keys(monthlyData).sort().reverse();
+  const years = [...new Set(Object.keys(months).map(k => k.slice(0, 4)))].sort().reverse();
+  const thisYear = String(new Date().getFullYear());
+  const [year, setYear] = useState(years.includes(thisYear) ? thisYear : (years[0] || thisYear));
+  const keys = Object.keys(months).filter(k => k.startsWith(year)).sort().reverse();
+  const tot = keys.reduce((t, k) => { const m = months[k]; ["issued","collected","salary","net","commission","outstanding","count"].forEach(f => t[f] += m[f]); return t; },
+    { issued:0, collected:0, salary:0, net:0, commission:0, outstanding:0, count:0 });
+
   const monthName = (key) => { const [y,m] = key.split("-"); return new Date(y,m-1).toLocaleDateString("en-GB",{month:"long",year:"numeric"}); };
+  const bars = Array.from({ length: 12 }, (_, i) => { const k = `${year}-${String(i+1).padStart(2,"0")}`; return { k, label: new Date(year, i).toLocaleDateString("en-GB",{month:"short"}), v: months[k]?.collected || 0 }; });
+  const maxBar = Math.max(1, ...bars.map(b => b.v));
+  const Row = ({ label, value, color, bold, sub }) => (
+    <div className="month-row"><span style={bold ? {fontWeight:800} : undefined}>{label}{sub && <span style={{display:"block",fontSize:"0.68rem",color:"var(--muted)",fontWeight:400}}>{sub}</span>}</span><span style={{fontWeight:bold?800:700,color}}>{value}</span></div>
+  );
 
   return (
     <>
-      <div style={{marginBottom:"1.25rem"}}>
-        <h1 style={{fontFamily:"'Lora',serif",fontSize:"1.5rem",fontWeight:700,marginBottom:4}}>📈 Monthly Summary</h1>
-        <p style={{color:"var(--muted)",fontSize:"0.85rem"}}>Breakdown of loan activity by month.</p>
+      <div style={{marginBottom:"1.25rem",display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:"1rem",flexWrap:"wrap"}}>
+        <div>
+          <h1 style={{fontFamily:"'Lora',serif",fontSize:"1.5rem",fontWeight:700,marginBottom:4}}>📈 Monthly Summary</h1>
+          <p style={{color:"var(--muted)",fontSize:"0.85rem"}}>Loans are grouped by the month they were issued. Salary is {rate}% of interest collected.</p>
+        </div>
+        {years.length > 1 && <select value={year} onChange={e => setYear(e.target.value)} style={{width:"auto"}}>{years.map(y => <option key={y} value={y}>{y}</option>)}</select>}
       </div>
-      {months.length === 0 && <div style={{textAlign:"center",color:"var(--muted)",padding:"3rem"}}>No data yet.</div>}
+      {keys.length === 0 && <div style={{textAlign:"center",color:"var(--muted)",padding:"3rem"}}>No data yet.</div>}
+      {keys.length > 0 && <>
+        <div className="sum-totals">
+          <div className="stat-card"><div className="stat-label">Issued in {year}</div><div className="stat-value sm">{fmt(tot.issued)}</div><div className="stat-sub">{tot.count} loans</div></div>
+          <div className="stat-card teal"><div className="stat-label">Interest collected</div><div className="stat-value sm">{fmt(tot.collected)}</div><div className="stat-sub">{fmt(tot.outstanding)} still outstanding</div></div>
+          <div className="stat-card purple"><div className="stat-label">Salary ({rate}%)</div><div className="stat-value sm">{fmt(tot.salary)}</div><div className="stat-sub">Agents: {fmt(tot.commission)}</div></div>
+          <div className="stat-card"><div className="stat-label">Net profit</div><div className="stat-value sm" style={{color:tot.net<0?"#c0392b":"#1a7a4a"}}>{fmt(tot.net)}</div><div className="stat-sub">Collected − agents − salary</div></div>
+        </div>
+        <div className="card" style={{padding:"1rem 1.25rem 0.75rem"}}>
+          <div className="card-title" style={{marginBottom:"0.75rem"}}>Interest collected per month, {year}</div>
+          <div className="sum-bars">
+            {bars.map(b => (
+              <div key={b.k} className="sum-bar-col" title={`${b.label}: ${fmt(b.v)}`}>
+                <div className="sum-bar-val">{b.v ? Math.round(b.v/1000*10)/10 + "k" : ""}</div>
+                <div className="sum-bar" style={{height: `${Math.round(b.v / maxBar * 100)}%`}}/>
+                <div className="sum-bar-label">{b.label}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </>}
       <div className="month-grid">
-        {months.map(key => {
-          const d = monthlyData[key];
+        {keys.map(key => {
+          const d = months[key];
           return (
             <div key={key} className="month-card">
               <div className="month-name">{monthName(key)}</div>
-              <div className="month-row"><span>Loans Issued</span><span style={{fontWeight:700}}>{d.count}</span></div>
-              <div className="month-row"><span>Total Issued</span><span style={{fontWeight:700}}>{fmt(d.issued)}</span></div>
-              <div className="month-row"><span>Interest Expected</span><span style={{fontWeight:700,color:"#0891b2"}}>{fmt(d.interest)}</span></div>
-              <div className="month-row"><span>Settled</span><span style={{fontWeight:700}}>{d.settled} loan{d.settled!==1?"s":""}</span></div>
-              <div className="month-row"><span>Interest Collected</span><span style={{fontWeight:700,color:"#145f39"}}>{fmt(d.settledInterest)}</span></div>
-              <div className="month-row"><span>💼 Salary ({rate}%)</span><span style={{fontWeight:800,color:"#7c3aed"}}>{fmt(d.salary)}</span></div>
+              <Row label="Loans issued" value={d.count}/>
+              <Row label="Total issued" value={fmt(d.issued)}/>
+              <Row label="Interest expected" value={fmt(d.interestExp)} color="#0891b2"/>
+              <Row label="Settled" value={`${d.settled} of ${d.count}`}/>
+              <Row label="Interest collected" value={fmt(d.collected)} color="#1a7a4a"/>
+              {d.outstanding > 0 && <Row label="Outstanding" sub={`${d.active} loan${d.active===1?"":"s"} still running`} value={fmt(d.outstanding)} color="#d97706"/>}
+              {d.commission > 0 && <Row label="Agent commissions" value={"− " + fmt(d.commission)} color="#c0392b"/>}
+              <Row label={`💼 Salary (${rate}%)`} sub={`On expected: ${fmt(d.salaryExp)}`} value={"− " + fmt(d.salary)} color="#7c3aed"/>
+              <Row label="Net profit" bold value={fmt(d.net)} color={d.net < 0 ? "#c0392b" : "#1a7a4a"}/>
             </div>
           );
         })}
