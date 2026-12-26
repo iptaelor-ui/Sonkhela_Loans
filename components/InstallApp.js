@@ -27,8 +27,9 @@ export default function InstallApp() {
     const isIos = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     const isMobile = isIos || /android/i.test(ua);
     if (isIos) { setIos(true); setShow(true); }
+    if (window.__bip && isMobile) { setPrompt(window.__bip); setShow(true); }
 
-    const onPrompt = (e) => { e.preventDefault(); setPrompt(e); if (isMobile) setShow(true); };
+    const onPrompt = (e) => { e.preventDefault(); setPrompt(window.__bip || e); if (isMobile) setShow(true); };
     const onInstalled = () => setShow(false);
     window.addEventListener("beforeinstallprompt", onPrompt);
     window.addEventListener("appinstalled", onInstalled);
