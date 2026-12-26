@@ -3,6 +3,7 @@ import { supabase, fmt, fmtDate, isOverdue, genId, setIdPrefix, authFetch, AGR_S
 import { currentPortalSlug } from "../lib/portal";
 import { SONKHELA_TENANT_ID } from "../lib/tenantIds";
 import { applyTheme, THEMES } from "../lib/theme";
+import InstallButton from "../components/InstallButton";
 
 // Shop Systems (separate app + database). Override with NEXT_PUBLIC_SHOP_SYSTEMS_URL in Vercel if the address changes.
 const SHOP_SYSTEMS_URL = process.env.NEXT_PUBLIC_SHOP_SYSTEMS_URL || "https://shops.sonkhela.com/admin";
@@ -27,6 +28,7 @@ body.dark{--bg:#0f1a13;--white:#1a2e1f;--border:#2a4030;--muted:#7a9e85;--ink:#e
 .sidebar-footer{padding:12px;border-top:1px solid rgba(255,255,255,0.08);display:flex;flex-direction:column;gap:6px;}
 .logout-btn{width:100%;padding:9px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.15);background:transparent;color:rgba(255,255,255,0.5);font-family:'Nunito',sans-serif;font-size:0.8rem;font-weight:700;cursor:pointer;transition:all 0.18s;display:flex;align-items:center;gap:8px;}
 .logout-btn:hover{background:rgba(255,255,255,0.08);color:#fff;}
+.install-btn{color:#fff;border-color:rgba(255,255,255,0.35);background:rgba(255,255,255,0.08);}
 .dark-toggle{width:100%;padding:9px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.15);background:transparent;color:rgba(255,255,255,0.5);font-family:'Nunito',sans-serif;font-size:0.8rem;font-weight:700;cursor:pointer;transition:all 0.18s;display:flex;align-items:center;gap:8px;}
 .dark-toggle:hover{background:rgba(255,255,255,0.08);color:#fff;}
 
@@ -445,6 +447,7 @@ export default function App() {
         <div className="sidebar-footer">
           {me?.isPlatformAdmin && <a className="logout-btn clients-link" href={SHOP_SYSTEMS_URL}>🛒 Shop Systems</a>}
           {me?.isPlatformAdmin && <a className="logout-btn clients-link" href="/admin/tenants">🏢 Client businesses</a>}
+          <InstallButton/>
           <button className="dark-toggle" onClick={() => setDarkMode(d => !d)}>
             {darkMode ? "☀️ Light Mode" : "🌙 Dark Mode"}
           </button>
@@ -466,6 +469,7 @@ export default function App() {
             ))}
             {me?.isPlatformAdmin && <a className="more-item" href={SHOP_SYSTEMS_URL}><span className="more-icon">🛒</span>Shop Systems</a>}
             {me?.isPlatformAdmin && <a className="more-item" href="/admin/tenants"><span className="more-icon">🏢</span>Client businesses</a>}
+            <InstallButton variant="more" onDone={() => setMoreOpen(false)}/>
             <button className="more-item" onClick={() => setDarkMode(d => !d)}><span className="more-icon">{darkMode ? "☀️" : "🌙"}</span>{darkMode ? "Light Mode" : "Dark Mode"}</button>
             <button className="more-item" onClick={() => { setMoreOpen(false); handleLogout(); }}><span className="more-icon">🔒</span>Logout</button>
           </div>
