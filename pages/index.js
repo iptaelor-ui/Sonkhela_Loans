@@ -709,6 +709,13 @@ const salaryRate = (b) => {
   const r = Number(b?.salary_rate);
   return b?.salary_rate != null && r >= 0 && r <= 100 ? r : 30;
 };
+// Your salary on one loan: your % of its interest, minus what the agent on it gets
+// (e.g. salary 30%, agent 20% -> 10% of that loan's interest counts as salary).
+const loanSalary = (l, rate, interest) => {
+  const i = interest != null ? interest : Number(l.amount || 0) * Number(l.interest_rate || 0) / 100;
+  const agent = l.agent_id ? Number(l.agent_rate || 0) : 0;
+  return i * Math.max(0, rate - agent) / 100;
+};
 
 // Agreement link: Copy (to send to the borrower) and View (opens the agreement
 // in a new tab; inside the installed app it opens over the app with a close button)
@@ -1004,7 +1011,8 @@ function Dashboard({ loans, settled, setActivePage, showToast, applyUrl, busines
   const totalIssued = activeLoans.reduce((s,l) => s+Number(l.amount),0);
   const totalInterest = activeLoans.reduce((s,l) => s+(Number(l.amount)*Number(l.interest_rate)/100),0);
   const rate = salaryRate(business);
-  const salary = totalInterest * rate / 100;
+  const salary = activeLoans.reduce((s,l) => s + loanSalary(l, rate), 0);
+  const agentCut = totalInterest * rate / 100 - salary;
   const active = loans.filter(l => l.status==="active" && !isOverdue(l)).length;
   const overdue = loans.filter(isOverdue).length;
   const settledCount = settled.length;
@@ -1051,7 +1059,7 @@ function Dashboard({ loans, settled, setActivePage, showToast, applyUrl, busines
         <div className="stat-card teal">
           <div className="stat-label">💼 Salary ({rate}%)</div>
           <div className="stat-value sm">{fmt(salary)}</div>
-          <div className="stat-sub">estimated earnings</div>
+          <div className="stat-sub">{agentCut > 0.005 ? `estimated, after ${fmt(agentCut)} to agents` : "estimated earnings"}</div>
         </div>
       </div>
       <div className="stats-row" style={{marginBottom:"1.5rem"}}>
@@ -1763,7 +1771,7 @@ function SummaryPage({ loans, settled, business }) {
     const d = l.processing_date || (l.settled_at ? String(l.settled_at).slice(0, 10) : "");
     return /^\d{4}-\d{2}/.test(d) ? d.slice(0, 7) : null;
   };
-  const blank = () => ({ count:0, issued:0, interestExp:0, settled:0, collected:0, outstanding:0, commission:0, active:0 });
+  const blank = () => ({ count:0, issued:0, interestExp:0, settled:0, collected:0, outstanding:0, commission:0, active:0, salary:0, salaryExp:0 });
   const months = {};
   all.forEach(l => {
     const key = monthKey(l); if (!key) return;
@@ -1772,14 +1780,14 @@ function SummaryPage({ loans, settled, business }) {
     const interest = l.interest != null && l.settled_at ? Number(l.interest) : amount * Number(l.interest_rate || 0) / 100;
     const isSettled = l.status === "settled" || !!l.settled_at;
     m.count += 1; m.issued += amount; m.interestExp += interest;
+    m.salaryExp += loanSalary(l, rate, interest);
     if (isSettled) {
       m.settled += 1; m.collected += interest;
+      m.salary += loanSalary(l, rate, interest);
       if (l.agent_id) m.commission += interest * Number(l.agent_rate || 0) / 100;
     } else { m.active += 1; m.outstanding += interest; }
   });
   Object.values(months).forEach(m => {
-    m.salary = m.collected * rate / 100;
-    m.salaryExp = m.interestExp * rate / 100;
     m.net = m.collected - m.commission - m.salary;
   });
 
@@ -1802,7 +1810,7 @@ function SummaryPage({ loans, settled, business }) {
       <div style={{marginBottom:"1.25rem",display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:"1rem",flexWrap:"wrap"}}>
         <div>
           <h1 style={{fontFamily:"'Lora',serif",fontSize:"1.5rem",fontWeight:700,marginBottom:4}}>📈 Monthly Summary</h1>
-          <p style={{color:"var(--muted)",fontSize:"0.85rem"}}>Loans are grouped by the month they were issued. Salary is {rate}% of interest collected.</p>
+          <p style={{color:"var(--muted)",fontSize:"0.85rem"}}>Loans are grouped by the month they were issued. Salary is {rate}% of interest collected, less what agents get on their loans.</p>
         </div>
         {years.length > 1 && <select value={year} onChange={e => setYear(e.target.value)} style={{width:"auto"}}>{years.map(y => <option key={y} value={y}>{y}</option>)}</select>}
       </div>
