@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { supabase, fmt, fmtDate, isOverdue, genId, setIdPrefix, authFetch, AGR_STYLES } from "./shared";
 import { currentPortalSlug } from "../lib/portal";
 import { SONKHELA_TENANT_ID } from "../lib/tenantIds";
@@ -190,6 +191,9 @@ textarea{resize:vertical;min-height:80px;}
 .modal-head{padding:1.25rem 1.5rem;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:var(--white);z-index:1;}
 .modal-title{font-family:'Lora',serif;font-size:1.1rem;font-weight:700;}
 .modal-body{padding:1.5rem;}
+.draft-pill{position:fixed;right:1rem;bottom:1rem;z-index:210;display:flex;align-items:center;gap:8px;background:var(--white);border:1px solid var(--border);border-left:4px solid #1a7a4a;border-radius:12px;padding:8px 10px 8px 14px;box-shadow:0 8px 28px rgba(13,31,20,0.18);cursor:pointer;max-width:calc(100vw - 2rem);}
+.draft-pill-text{font-weight:800;font-size:0.82rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px;}
+@media(max-width:768px){.draft-pill{bottom:5.5rem;}}
 .modal-foot{padding:1rem 1.5rem;border-top:1px solid var(--border);display:flex;gap:0.75rem;justify-content:flex-end;position:sticky;bottom:0;background:var(--white);}
 .close-btn{width:30px;height:30px;border-radius:50%;border:none;background:var(--accent);cursor:pointer;font-size:1rem;display:flex;align-items:center;justify-content:center;color:var(--muted);}
 
@@ -1240,12 +1244,29 @@ function LoanModal({ loan, onClose, onSave, saving }) {
     reader.onload = ev => set("collateral_photo", ev.target.result);
     reader.readAsDataURL(file);
   };
-  return (
-    <div className="modal-backdrop" onClick={e=>e.target===e.currentTarget&&onClose()}>
-      <div className="modal fade-up">
+  const [mini, setMini] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => { setMounted(true); }, []);
+  const title = loan ? "Edit Agreement" : "New Loan Agreement";
+  if (!mounted) return null;
+  // Rendered straight onto the page body so it always opens in view, wherever the list is scrolled.
+  return createPortal(
+    <>
+    {mini && (
+      <div className="draft-pill" onClick={() => setMini(false)}>
+        <span className="draft-pill-text">📝 {title}{f.client_name ? ` – ${f.client_name}` : ""}</span>
+        <button className="btn btn-green btn-xs" onClick={e => { e.stopPropagation(); setMini(false); }}>Open</button>
+        <button className="close-btn" title="Discard" onClick={e => { e.stopPropagation(); onClose(); }}>✕</button>
+      </div>
+    )}
+    <div className="modal-backdrop" style={mini ? {display:"none"} : undefined} onClick={e=>e.target===e.currentTarget&&setMini(true)}>
+      <div className="modal">
         <div className="modal-head">
-          <div className="modal-title">{loan?"Edit Agreement":"New Loan Agreement"}</div>
-          <button className="close-btn" onClick={onClose}>✕</button>
+          <div className="modal-title">{title}</div>
+          <div style={{display:"flex",gap:6}}>
+            <button className="close-btn" title="Minimize" onClick={() => setMini(true)}>–</button>
+            <button className="close-btn" title="Close" onClick={onClose}>✕</button>
+          </div>
         </div>
         <div className="modal-body">
           <p className="section-sub">👤 Client Info</p>
@@ -1290,6 +1311,8 @@ function LoanModal({ loan, onClose, onSave, saving }) {
         </div>
       </div>
     </div>
+    </>,
+    document.body
   );
 }
 
