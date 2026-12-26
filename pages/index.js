@@ -54,6 +54,10 @@ body.dark{--bg:#0f1a13;--white:#1a2e1f;--border:#2a4030;--muted:#7a9e85;--ink:#e
 .topbar{background:var(--white);border-bottom:1px solid var(--border);padding:0 1.5rem;height:60px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:50;}
 .topbar-title{font-family:'Lora',serif;font-size:1.1rem;font-weight:700;}
 .topbar-date{font-size:0.78rem;color:var(--muted);}
+.refresh-btn{width:34px;height:34px;border-radius:50%;border:1px solid var(--border);background:var(--white);color:#1a7a4a;font-size:1.15rem;font-weight:800;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background 0.18s;}
+.refresh-btn:hover{background:var(--accent);}
+.refresh-btn.spin{animation:spinR 0.8s linear infinite;}
+@keyframes spinR{to{transform:rotate(360deg);}}
 .page{padding:1.5rem;max-width:1100px;padding-bottom:80px;}
 
 /* ── Notification Banner ── */
@@ -261,6 +265,8 @@ export default function App() {
   const [loginPassword, setLoginPassword] = useState("");
   const [loggingIn, setLoggingIn] = useState(false);
   const [activePage, setActivePage] = useState("dashboard");
+  // After the ⟳ refresh button, come back to the page you were on
+  useEffect(() => { try { const p = sessionStorage.getItem("refreshPage"); if (p) { sessionStorage.removeItem("refreshPage"); setActivePage(p); } } catch {} }, []);
   const [business, setBusiness] = useState(null);
   const [loans, setLoans] = useState([]);
   const [settled, setSettled] = useState([]);
@@ -501,6 +507,7 @@ export default function App() {
           <div style={{display:"flex",alignItems:"center",gap:"0.75rem"}}>
             <button className="btn btn-ghost btn-xs" onClick={() => setDarkMode(d=>!d)} style={{display:"none"}}>{darkMode?"☀️":"🌙"}</button>
             {me?.isPlatformAdmin && <a className="btn btn-outline btn-xs clients-top" href="/admin/tenants">🏢 Clients</a>}
+            <button className="refresh-btn" title="Refresh" aria-label="Refresh" onClick={e => { e.currentTarget.classList.add("spin"); try { sessionStorage.setItem("refreshPage", activePage); } catch {} window.location.reload(); }}>⟳</button>
             <div className="topbar-date">{new Date().toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"})}</div>
           </div>
         </div>
