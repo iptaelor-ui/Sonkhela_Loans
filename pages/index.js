@@ -270,6 +270,8 @@ export default function App() {
   const [business, setBusiness] = useState(null);
   const [loans, setLoans] = useState([]);
   const [settled, setSettled] = useState([]);
+  const [agents, setAgents] = useState([]);
+  const [agentsReady, setAgentsReady] = useState(false);
   const [applications, setApplications] = useState([]);
   const [darkMode, setDarkMode] = useState(false);
   const [toast, setToast] = useState({ msg: "", type: "ok" });
@@ -345,8 +347,13 @@ export default function App() {
     // Skip heavy base64 fields (collateral_photo, client_signature) in the lists.
     // They're loaded only when editing a single loan — this is what makes login fast.
     const LIST_COLS = "id,client_name,client_phone,client_nrc,client_email,amount,interest_rate,processing_date,due_date,repayment,collateral,collateral_value,status,terms,created_at";
+    const AGENT_COLS = ",agent_id,agent_name,agent_rate,agent_paid_at";
+    const agentsRes = await supabase.from("agents").select("*").order("name");
+    const hasAgents = !agentsRes.error;
+    setAgentsReady(hasAgents);
+    if (hasAgents) setAgents(agentsRes.data || []);
     const [loansRes, settledRes, appsRes] = await Promise.all([
-      supabase.from("loans").select(LIST_COLS).order("created_at", { ascending: false }),
+      supabase.from("loans").select(LIST_COLS + (hasAgents ? AGENT_COLS : "")).order("created_at", { ascending: false }),
       supabase.from("settled_loans").select("*").order("settled_at", { ascending: false }),
       supabase.from("applications").select("*").order("created_at", { ascending: false }),
     ]);
@@ -397,6 +404,7 @@ export default function App() {
     { id:"records", icon:"📁", label:"Records" },
     { id:"notifications", icon:"🔔", label:"Alerts" },
     { id:"summary", icon:"📈", label:"Summary" },
+    { id:"agents", icon:"🤝", label:"Agents" },
     { id:"settings", icon:"⚙️", label:"Settings" },
   ];
 
@@ -515,10 +523,11 @@ export default function App() {
         <div className="page fade-up" key={activePage}>
           {activePage==="dashboard" && <Dashboard loans={loans} settled={settled} setActivePage={goTo} showToast={showToast} applyUrl={plan?.canWrite === false ? null : me?.applyUrl} business={business}/>}
           {activePage==="applications" && <ApplicationsPage applications={applications} setApplications={setApplications} loans={loans} setLoans={setLoans} showToast={showToast} applyUrl={me?.applyUrl}/>}
-          {activePage==="clients" && <ClientsPage loans={loans} setLoans={setLoans} settled={settled} setSettled={setSettled} showToast={showToast} business={business}/>}
+          {activePage==="clients" && <ClientsPage loans={loans} setLoans={setLoans} settled={settled} setSettled={setSettled} showToast={showToast} business={business} agents={agents} setAgents={setAgents} agentsReady={agentsReady}/>}
           {activePage==="records" && <RecordsPage settled={settled} setSettled={setSettled} showToast={showToast}/>}
           {activePage==="notifications" && <NotificationsPage loans={loans} showToast={showToast} plan={plan}/>}
           {activePage==="summary" && <SummaryPage loans={loans} settled={settled} business={business}/>}
+          {activePage==="agents" && <AgentsPage loans={loans} setLoans={setLoans} settled={settled} setSettled={setSettled} agents={agents} setAgents={setAgents} agentsReady={agentsReady} showToast={showToast}/>}
           {activePage==="settings" && <SettingsPage business={business} setBusiness={setBusiness} showToast={showToast}/>}
         </div>
       </div>
@@ -1090,7 +1099,7 @@ function Dashboard({ loans, settled, setActivePage, showToast, applyUrl, busines
 }
 
 // ── Clients ────────────────────────────────────────────────────────────────────
-function ClientsPage({ loans, setLoans, settled, setSettled, showToast, business }) {
+function ClientsPage({ loans, setLoans, settled, setSettled, showToast, business, agents = [], setAgents, agentsReady }) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [showModal, setShowModal] = useState(false);
@@ -1120,6 +1129,8 @@ function ClientsPage({ loans, setLoans, settled, setSettled, showToast, business
     const source = data || loan;
     const { id, created_at, ...copy } = source;
     copy.status = "active";
+    // A copy starts with no agent: pick or add one again if this deal has one
+    delete copy.agent_id; delete copy.agent_name; delete copy.agent_rate; delete copy.agent_paid_at;
     copy.processing_date = new Date().toISOString().slice(0, 10);
     setEditTarget(null);
     setDupPrefill(copy);
@@ -1137,6 +1148,7 @@ function ClientsPage({ loans, setLoans, settled, setSettled, showToast, business
         const interest = Number(loan.amount)*Number(loan.interest_rate)/100;
         const total = Number(loan.amount)+interest;
         const record = { id:loan.id,client_name:loan.client_name,client_phone:loan.client_phone,client_nrc:loan.client_nrc,client_email:loan.client_email,amount:loan.amount,interest_rate:loan.interest_rate,interest,total,processing_date:loan.processing_date,due_date:loan.due_date,repayment:loan.repayment,collateral:loan.collateral,collateral_value:loan.collateral_value,terms:loan.terms };
+        if (loan.agent_id) Object.assign(record, { agent_id:loan.agent_id, agent_name:loan.agent_name, agent_rate:loan.agent_rate, agent_paid_at:loan.agent_paid_at||null });
         const { error: sErr } = await supabase.from("settled_loans").insert(record);
         if (!sErr) { setSettled(p => [{...record,settled_at:new Date().toISOString()},...p]); showToast("✓ Settled & saved to Records!"); }
         else showToast("Settled but failed to save record.","error");
@@ -1144,13 +1156,40 @@ function ClientsPage({ loans, setLoans, settled, setSettled, showToast, business
     }
   };
 
-  const handleSave = async (data) => {
+  const handleSave = async (input) => {
     if (readOnly(showToast)) return;
     setSaving(true);
+    const { _newAgent, ...data } = input;
+    if (agentsReady) {
+      if (_newAgent) {
+        const { data: ag, error: agErr } = await supabase.from("agents")
+          .insert({ name: _newAgent.name.trim(), phone: (_newAgent.phone || "").trim() || null, default_rate: Number(data.agent_rate || 0) })
+          .select("*").single();
+        if (agErr || !ag) { showToast("Couldn't add the agent.", "error"); setSaving(false); return; }
+        setAgents(p => [...p, ag].sort((a, b) => a.name.localeCompare(b.name)));
+        data.agent_id = ag.id; data.agent_name = ag.name;
+      }
+      if (!data.agent_id) {
+        Object.assign(data, { agent_id: null, agent_name: null, agent_rate: null, agent_paid_at: null });
+      } else {
+        const ag = agents.find(a => a.id === data.agent_id);
+        if (ag) data.agent_name = ag.name;
+        data.agent_rate = Number(data.agent_rate || 0);
+        if (editTarget && editTarget.agent_id !== data.agent_id) data.agent_paid_at = null;
+        if (!editTarget) data.agent_paid_at = null;
+      }
+    } else {
+      delete data.agent_id; delete data.agent_name; delete data.agent_rate; delete data.agent_paid_at;
+    }
     if (editTarget) {
       const res = await supabase.from("loans").update(data).eq("id", editTarget.id).select("id");
       if (!changed(res, showToast, "Failed to save.")) { setSaving(false); return; }
       setLoans(p => p.map(l => l.id===editTarget.id ? {...l,...data} : l));
+      if (agentsReady && settled.some(x => x.id === editTarget.id)) {
+        const ag = { agent_id:data.agent_id, agent_name:data.agent_name, agent_rate:data.agent_rate, agent_paid_at:data.agent_paid_at ?? editTarget.agent_paid_at ?? null };
+        await supabase.from("settled_loans").update(ag).eq("id", editTarget.id);
+        setSettled(p => p.map(x => x.id===editTarget.id ? {...x,...ag} : x));
+      }
       showToast("Agreement updated! ✓");
     } else {
       const newLoan = {...data, id:genId()};
@@ -1239,16 +1278,25 @@ function ClientsPage({ loans, setLoans, settled, setSettled, showToast, business
           </table>
         </div>
       </div>
-      {showModal && <LoanModal loan={editTarget || dupPrefill} saving={saving} onClose={() => {setShowModal(false); setDupPrefill(null);}} onSave={handleSave}/>}
+      {showModal && <LoanModal loan={editTarget || dupPrefill} isEdit={!!editTarget} agents={agents} agentsReady={agentsReady} saving={saving} onClose={() => {setShowModal(false); setDupPrefill(null);}} onSave={handleSave}/>}
     </>
   );
 }
 
 // ── Loan Modal ─────────────────────────────────────────────────────────────────
-function LoanModal({ loan, onClose, onSave, saving }) {
+function LoanModal({ loan, isEdit, onClose, onSave, saving, agents = [], agentsReady }) {
   const blank = { client_name:"",client_phone:"",client_nrc:"",client_email:"",amount:"",interest_rate:"",processing_date:new Date().toISOString().slice(0,10),due_date:"",repayment:"monthly",collateral:"",collateral_value:"",status:"active",terms:"In the event that the Borrower fails to pay any installment due under this Agreement on or before the specified due date, the Lender shall have the right to take full ownership and possession of the collateral pledged under this Agreement, unless the Borrower renews the loan contract in accordance with the terms herein. Renewal of the contract shall only be permitted upon full payment of the interest due on the current loan, subject to the mutual agreement of the parties. Upon such default and failure to renew, the Borrower shall forfeit all rights, title, and interest in the collateral to the Lender without further notice." };
   const [f, setF] = useState(loan || blank);
   const set = (k,v) => setF(p=>({...p,[k]:v}));
+  const setMany = (o) => setF(p=>({...p,...o}));
+  const agentSel = f._newAgent ? "__new" : (f.agent_id || "");
+  const pickAgent = (v) => {
+    if (v === "__new") setMany({ agent_id: "", _newAgent: { name: "", phone: "" }, agent_rate: "" });
+    else if (!v) setMany({ agent_id: "", _newAgent: null, agent_rate: "" });
+    else { const ag = agents.find(a => a.id === v); setMany({ agent_id: v, _newAgent: null, agent_rate: ag ? ag.default_rate : "" }); }
+  };
+  const interestK = Number(f.amount||0) * Number(f.interest_rate||0) / 100;
+  const commissionK = interestK * Number(f.agent_rate||0) / 100;
   const uploadCollateral = (e) => {
     const file = e.target.files[0]; if (!file) return;
     const reader = new FileReader();
@@ -1258,7 +1306,7 @@ function LoanModal({ loan, onClose, onSave, saving }) {
   const [mini, setMini] = useState(false);
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
-  const title = loan ? "Edit Agreement" : "New Loan Agreement";
+  const title = isEdit ? "Edit Agreement" : "New Loan Agreement";
   if (!mounted) return null;
   // Rendered straight onto the page body so it always opens in view, wherever the list is scrolled.
   return createPortal(
@@ -1313,12 +1361,30 @@ function LoanModal({ loan, onClose, onSave, saving }) {
               {f.collateral_photo && <button className="btn btn-ghost btn-xs" style={{marginTop:6}} onClick={()=>set("collateral_photo",null)}>Remove Photo</button>}
             </div>
           </div>
+          {agentsReady && <>
+          <p className="section-sub">🤝 Agent <span style={{color:"var(--muted)",fontWeight:400,textTransform:"none",letterSpacing:0}}>(if an agent brought this client)</span></p>
+          <div className="form-grid" style={{marginBottom:"1.25rem"}}>
+            <div className="form-group"><label>Agent</label>
+              <select value={agentSel} onChange={e=>pickAgent(e.target.value)}>
+                <option value="">No agent</option>
+                {agents.filter(a => a.active !== false || a.id === f.agent_id).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                <option value="__new">+ Add new agent</option>
+              </select>
+            </div>
+            {agentSel && <div className="form-group"><label>Commission (% of interest)</label><input type="number" min="0" max="100" value={f.agent_rate ?? ""} onChange={e=>set("agent_rate",e.target.value)} placeholder="e.g. 20"/></div>}
+            {f._newAgent && <>
+              <div className="form-group"><label>New agent's name *</label><input value={f._newAgent.name} onChange={e=>set("_newAgent",{...f._newAgent,name:e.target.value})} placeholder="e.g. Bwalya Mwape"/></div>
+              <div className="form-group"><label>Agent's phone</label><input value={f._newAgent.phone} onChange={e=>set("_newAgent",{...f._newAgent,phone:e.target.value})} placeholder="+260 97..."/></div>
+            </>}
+          </div>
+          {agentSel && <p style={{fontSize:"0.8rem",color:"var(--muted)",marginTop:"-0.75rem",marginBottom:"1.25rem"}}>Agent's commission: <b style={{color:"#1a7a4a"}}>{fmt(commissionK)}</b> ({Number(f.agent_rate||0)}% of {fmt(interestK)} interest)</p>}
+          </>}
           <p className="section-sub">📋 Terms & Conditions</p>
           <div className="form-group"><textarea value={f.terms} onChange={e=>set("terms",e.target.value)} rows={4}/></div>
         </div>
         <div className="modal-foot">
           <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn btn-green" disabled={saving} onClick={() => { if(!f.client_name||!f.amount||!f.due_date){alert("Fill in: Name, Amount, Due Date");return;} onSave(f); }}>{saving?"Saving...":loan?"Save Changes":"✓ Create Agreement"}</button>
+          <button className="btn btn-green" disabled={saving} onClick={() => { if(!f.client_name||!f.amount||!f.due_date){alert("Fill in: Name, Amount, Due Date");return;} if(f._newAgent && !f._newAgent.name.trim()){alert("Enter the new agent's name, or choose No agent.");return;} onSave(f); }}>{saving?"Saving...":isEdit?"Save Changes":"✓ Create Agreement"}</button>
         </div>
       </div>
     </div>
@@ -1489,6 +1555,191 @@ function NotificationsPage({ loans, showToast, plan }) {
 }
 
 // ── Monthly Summary ────────────────────────────────────────────────────────────
+// ── Agents & commission payouts ───────────────────────────────────────────────
+// Commission = interest on the loan x the agent's rate for that deal.
+// Scheduled while the loan runs, Due once it is settled, Paid when marked.
+function AgentsPage({ loans, setLoans, settled, setSettled, agents, setAgents, agentsReady, showToast }) {
+  const [filter, setFilter] = useState("unpaid");
+  const [agentFilter, setAgentFilter] = useState("");
+  const [busy, setBusy] = useState(null);
+  const [form, setForm] = useState(null); // {id?, name, phone, default_rate, active}
+
+  if (!agentsReady) return (
+    <div className="card" style={{padding:"1.5rem"}}>
+      <h2 style={{fontFamily:"'Lora',serif",marginBottom:8}}>🤝 Agents</h2>
+      <p style={{color:"var(--muted)",fontSize:"0.9rem"}}>Agents aren't switched on yet. Run <b>supabase/migrations/009_agents.sql</b> in the Supabase SQL Editor, then refresh.</p>
+    </div>
+  );
+
+  const nameOf = (id, fallback) => agents.find(a => a.id === id)?.name || fallback || "Unknown agent";
+  const settledIds = new Set(settled.map(x => x.id));
+  const loanIds = new Set(loans.map(l => l.id));
+  const rows = [
+    ...loans.filter(l => l.agent_id).map(l => ({ ...l, isSettled: l.status === "settled" || settledIds.has(l.id) })),
+    ...settled.filter(x => x.agent_id && !loanIds.has(x.id)).map(x => ({ ...x, isSettled: true })),
+  ].map(r => {
+    const interest = Number(r.amount||0) * Number(r.interest_rate||0) / 100;
+    const commission = interest * Number(r.agent_rate||0) / 100;
+    const payout = r.agent_paid_at ? "paid" : r.isSettled ? "due" : "scheduled";
+    return { ...r, interest, commission, payout, agentLabel: nameOf(r.agent_id, r.agent_name) };
+  }).sort((a, b) => String(b.processing_date||"").localeCompare(String(a.processing_date||"")));
+
+  const sum = (list, k) => list.filter(r => r.payout === k).reduce((t, r) => t + r.commission, 0);
+  const perAgent = agents.map(a => {
+    const mine = rows.filter(r => r.agent_id === a.id);
+    return { ...a, count: mine.length, scheduled: sum(mine, "scheduled"), due: sum(mine, "due"), paid: sum(mine, "paid") };
+  });
+  const shown = rows.filter(r => (!agentFilter || r.agent_id === agentFilter) &&
+    (filter === "all" || (filter === "unpaid" ? r.payout !== "paid" : r.payout === filter)));
+
+  const markPaid = async (list, paid) => {
+    if (readOnly(showToast) || !list.length) return;
+    setBusy(list.length === 1 ? list[0].id : "bulk");
+    const ts = paid ? new Date().toISOString() : null;
+    const ids = list.map(r => r.id);
+    const inLoans = ids.filter(id => loanIds.has(id));
+    const inSettled = ids.filter(id => settledIds.has(id));
+    let ok = 0;
+    if (inLoans.length) { const r = await supabase.from("loans").update({ agent_paid_at: ts }).in("id", inLoans).select("id"); ok += r.data?.length || 0; }
+    if (inSettled.length) { const r = await supabase.from("settled_loans").update({ agent_paid_at: ts }).in("id", inSettled).select("id"); ok += r.data?.length || 0; }
+    setBusy(null);
+    if (!ok) { showToast("Couldn't update the payout.", "error"); return; }
+    setLoans(p => p.map(l => ids.includes(l.id) ? { ...l, agent_paid_at: ts } : l));
+    setSettled(p => p.map(x => ids.includes(x.id) ? { ...x, agent_paid_at: ts } : x));
+    showToast(paid ? `✓ Marked ${list.length > 1 ? list.length + " payouts" : "payout"} as paid` : "Payout set back to unpaid");
+  };
+
+  const saveAgent = async () => {
+    if (readOnly(showToast)) return;
+    const name = (form.name || "").trim();
+    if (!name) { showToast("Enter the agent's name.", "error"); return; }
+    const row = { name, phone: (form.phone || "").trim() || null, default_rate: Number(form.default_rate || 0), active: form.active !== false };
+    setBusy("agent");
+    if (form.id) {
+      const r = await supabase.from("agents").update(row).eq("id", form.id).select("*").single();
+      if (r.error || !r.data) { setBusy(null); showToast("Couldn't save the agent.", "error"); return; }
+      setAgents(p => p.map(a => a.id === form.id ? r.data : a));
+      // keep the name on their loans in step
+      await supabase.from("loans").update({ agent_name: name }).eq("agent_id", form.id);
+      await supabase.from("settled_loans").update({ agent_name: name }).eq("agent_id", form.id);
+      setLoans(p => p.map(l => l.agent_id === form.id ? { ...l, agent_name: name } : l));
+      setSettled(p => p.map(x => x.agent_id === form.id ? { ...x, agent_name: name } : x));
+    } else {
+      const r = await supabase.from("agents").insert(row).select("*").single();
+      if (r.error || !r.data) { setBusy(null); showToast("Couldn't add the agent.", "error"); return; }
+      setAgents(p => [...p, r.data]);
+    }
+    setAgents(p => [...p].sort((a, b) => a.name.localeCompare(b.name)));
+    setBusy(null); setForm(null);
+    showToast("Agent saved ✓");
+  };
+
+  const badge = (k) => k === "paid" ? <span className="badge badge-settled">Paid</span>
+    : k === "due" ? <span className="badge badge-overdue">Due</span>
+    : <span className="badge badge-active">Scheduled</span>;
+
+  return (
+    <>
+      <div style={{marginBottom:"1.25rem",display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:"1rem",flexWrap:"wrap"}}>
+        <div>
+          <h1 style={{fontFamily:"'Lora',serif",fontSize:"1.5rem",fontWeight:700,marginBottom:4}}>🤝 Agents & Payouts</h1>
+          <p style={{color:"var(--muted)",fontSize:"0.85rem"}}>Commission is a share of the interest on each loan an agent brings. It is due once the loan is settled.</p>
+        </div>
+        <button className="btn btn-green" onClick={() => setForm({ name:"", phone:"", default_rate:"", active:true })}>+ Add Agent</button>
+      </div>
+
+      <div className="stats-row" style={{marginBottom:"1.5rem"}}>
+        <div className="stat-card blue"><div className="stat-label">Scheduled</div><div className="stat-value sm">{fmt(sum(rows,"scheduled"))}</div><div className="stat-sub">Loans still running</div></div>
+        <div className="stat-card amber"><div className="stat-label">Due to pay</div><div className="stat-value sm">{fmt(sum(rows,"due"))}</div><div className="stat-sub">Loans settled, agent not paid</div></div>
+        <div className="stat-card"><div className="stat-label">Paid out</div><div className="stat-value sm">{fmt(sum(rows,"paid"))}</div><div className="stat-sub">Marked as paid</div></div>
+      </div>
+
+      <div className="card">
+        <div className="card-head"><div className="card-title">Agents</div></div>
+        <div className="tbl-wrap">
+          <table>
+            <thead><tr><th>Agent</th><th>Usual rate</th><th>Clients</th><th>Scheduled</th><th>Due</th><th>Paid</th><th></th></tr></thead>
+            <tbody>
+              {perAgent.length === 0 && <tr><td colSpan={7} style={{textAlign:"center",color:"var(--muted)",padding:"1.5rem"}}>No agents yet. Add one here or from the New Agreement form.</td></tr>}
+              {perAgent.map(a => (
+                <tr key={a.id} style={a.active === false ? {opacity:0.55} : undefined}>
+                  <td><div style={{fontWeight:800}}>{a.name}{a.active === false ? " (inactive)" : ""}</div>{a.phone && <div style={{fontSize:"0.75rem",color:"var(--muted)"}}>{a.phone}</div>}</td>
+                  <td>{Number(a.default_rate||0)}%</td>
+                  <td>{a.count}</td>
+                  <td>{fmt(a.scheduled)}</td>
+                  <td style={{fontWeight:800,color:a.due>0?"#d97706":undefined}}>{fmt(a.due)}</td>
+                  <td>{fmt(a.paid)}</td>
+                  <td><div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
+                    {a.due > 0 && <button className="btn btn-green btn-xs" disabled={busy==="bulk"} onClick={() => markPaid(rows.filter(r => r.agent_id===a.id && r.payout==="due"), true)}>Pay all due</button>}
+                    <button className="btn btn-ghost btn-xs" onClick={() => { setAgentFilter(a.id); setFilter("all"); }}>View</button>
+                    <button className="btn btn-ghost btn-xs" onClick={() => setForm({ ...a, default_rate: a.default_rate ?? "" })}>Edit</button>
+                  </div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-head" style={{flexWrap:"wrap",gap:8}}>
+          <div className="card-title">Commission per loan</div>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+            <select value={agentFilter} onChange={e => setAgentFilter(e.target.value)} style={{width:"auto"}}>
+              <option value="">All agents</option>
+              {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+            <select value={filter} onChange={e => setFilter(e.target.value)} style={{width:"auto"}}>
+              <option value="unpaid">Not yet paid</option>
+              <option value="due">Due</option>
+              <option value="scheduled">Scheduled</option>
+              <option value="paid">Paid</option>
+              <option value="all">All</option>
+            </select>
+          </div>
+        </div>
+        <div className="tbl-wrap">
+          <table>
+            <thead><tr><th>Loan ID</th><th>Client</th><th>Agent</th><th>Interest</th><th>Rate</th><th>Commission</th><th>Payout</th><th></th></tr></thead>
+            <tbody>
+              {shown.length === 0 && <tr><td colSpan={8} style={{textAlign:"center",color:"var(--muted)",padding:"1.5rem"}}>Nothing here. Choose an agent on a client's agreement (Clients › Edit) to start tracking.</td></tr>}
+              {shown.map(r => (
+                <tr key={r.id}>
+                  <td style={{fontFamily:"'Lora',serif",fontWeight:700,fontSize:"0.8rem"}}>{r.id}</td>
+                  <td><div style={{fontWeight:700}}>{r.client_name}</div><div style={{fontSize:"0.72rem",color:"var(--muted)"}}>{fmtDate(r.processing_date)}</div></td>
+                  <td>{r.agentLabel}</td>
+                  <td>{fmt(r.interest)}</td>
+                  <td>{Number(r.agent_rate||0)}%</td>
+                  <td style={{fontWeight:800}}>{fmt(r.commission)}</td>
+                  <td>{badge(r.payout)}{r.agent_paid_at && <div style={{fontSize:"0.7rem",color:"var(--muted)",marginTop:3}}>{new Date(r.agent_paid_at).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"})}</div>}</td>
+                  <td>{r.payout === "paid"
+                    ? <button className="btn btn-ghost btn-xs" disabled={busy===r.id} onClick={() => markPaid([r], false)}>Undo</button>
+                    : <button className="btn btn-green btn-xs" disabled={busy===r.id} onClick={() => markPaid([r], true)}>✓ Mark paid</button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {form && createPortal(
+        <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && setForm(null)}>
+          <div className="modal" style={{maxWidth:460}}>
+            <div className="modal-head"><div className="modal-title">{form.id ? "Edit agent" : "Add agent"}</div><button className="close-btn" onClick={() => setForm(null)}>✕</button></div>
+            <div className="modal-body">
+              <div className="form-group" style={{marginBottom:"0.9rem"}}><label>Full name *</label><input value={form.name} onChange={e => setForm({...form, name:e.target.value})} placeholder="e.g. Bwalya Mwape"/></div>
+              <div className="form-group" style={{marginBottom:"0.9rem"}}><label>Phone</label><input value={form.phone || ""} onChange={e => setForm({...form, phone:e.target.value})} placeholder="+260 97..."/></div>
+              <div className="form-group" style={{marginBottom:"0.9rem"}}><label>Usual commission (% of interest)</label><input type="number" min="0" max="100" value={form.default_rate} onChange={e => setForm({...form, default_rate:e.target.value})} placeholder="e.g. 20"/>
+                <span style={{fontSize:"0.72rem",color:"var(--muted)"}}>Filled in for new loans. You can change the rate on each loan.</span></div>
+              {form.id && <label style={{display:"flex",alignItems:"center",gap:8,textTransform:"none",letterSpacing:0,fontSize:"0.85rem"}}><input type="checkbox" style={{width:"auto"}} checked={form.active !== false} onChange={e => setForm({...form, active:e.target.checked})}/> Active (shown in the New Agreement form)</label>}
+            </div>
+            <div className="modal-foot"><button className="btn btn-ghost" onClick={() => setForm(null)}>Cancel</button><button className="btn btn-green" disabled={busy==="agent"} onClick={saveAgent}>{busy==="agent" ? "Saving..." : "Save agent"}</button></div>
+          </div>
+        </div>, document.body)}
+    </>
+  );
+}
+
 function SummaryPage({ loans, settled, business }) {
   const rate = salaryRate(business);
   const allLoans = [...loans, ...settled];
